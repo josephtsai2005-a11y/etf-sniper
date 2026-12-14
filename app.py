@@ -306,6 +306,11 @@ with st.sidebar:
         if st.button(p, key=f"btn_{p}", use_container_width=True):
             st.session_state.selected_page = p
     st.markdown("---")
+    st.markdown("#### 週六 每週回顧")
+    for p in ["每週回顧"]:
+        if st.button(p, key=f"btn_{p}", use_container_width=True):
+            st.session_state.selected_page = p
+    st.markdown("---")
     st.markdown("#### 回測分析")
     for p in ["回測績效", "關鍵字審核", "母題材審核", "持倉監控"]:
         if st.button(p, key=f"btn_{p}", use_container_width=True):
@@ -1363,6 +1368,64 @@ elif page == "每日AI總結":
                         st.divider()
     except Exception as _e:
         st.error(f"無法載入 AI 報告: {_e}")
+
+elif page == "每週回顧":
+    st.title("📅 每週回顧")
+    st.caption("本週（這週五 vs 上週五）ETF持股淨變化彙總——純資料彙整，不呼叫AI，"
+               "不含美股/總經（刻意範圍限制，詳見「每週回顧」功能說明）")
+
+    def _load_weekly_review_raw(retries: int = 3):
+        """讀取「每週回顧」分頁的原始資料——跟load_ai_report_raw()同樣理由，
+        這張表的「週回顧內容」欄位是大塊文字，不套用load_sheet()的表頭偵測邏輯，
+        直接假設第一列就是表頭，對應weekly_review.write_weekly_review_to_sheets()
+        固定寫入的格式。"""
+        import time as _time3
+        last_err = None
+        for attempt in range(retries + 1):
+            try:
+                _client = get_client()
+                _sid = st.secrets.get("SPREADSHEET_ID", "") or os.environ.get("SPREADSHEET_ID", "")
+                _ss = _client.open_by_key(_sid)
+                _ws = _ss.worksheet("每週回顧")
+                return _ws.get_all_values()
+            except gspread.exceptions.WorksheetNotFound:
+                return []
+            except gspread.exceptions.APIError as e:
+                last_err = e
+                is_rate_limit = "429" in str(e) or "RESOURCE_EXHAUSTED" in str(e) or "Quota exceeded" in str(e)
+                if is_rate_limit and attempt < retries:
+                    _time3.sleep(2 * (attempt + 1))
+                    continue
+                raise
+        if last_err:
+            raise last_err
+        return []
+
+    try:
+        _wvals = _load_weekly_review_raw()
+        if len(_wvals) < 2:
+            st.warning("尚無每週回顧資料（每週六清晨自動產生，第一次上線後要等滿一週才有資料）")
+        else:
+            _wheaders = _wvals[0]
+            _wrows = pd.DataFrame(_wvals[1:], columns=_wheaders)
+            _wlatest = _wrows.iloc[-1]
+            st.caption(
+                f"📅 {_wlatest.get('上週比較基準日','')} → {_wlatest.get('本週最後交易日','')}"
+                f"　產生時間：{_wlatest.get('產生時間','')}"
+            )
+            st.markdown(_wlatest.get("週回顧內容", ""))
+            st.divider()
+            if len(_wrows) > 1:
+                with st.expander("歷史週回顧"):
+                    for _, _wrow in _wrows.iloc[:-1].iloc[::-1].iterrows():
+                        st.caption(
+                            f"📅 {_wrow.get('上週比較基準日','')} → {_wrow.get('本週最後交易日','')}"
+                            f"　產生時間：{_wrow.get('產生時間','')}"
+                        )
+                        st.markdown(_wrow.get("週回顧內容", ""))
+                        st.divider()
+    except Exception as _e:
+        st.error(f"無法載入每週回顧: {_e}")
 
 elif page == "ETF 覆蓋分析":
     st.title("📊 ETF 覆蓋分析")

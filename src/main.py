@@ -1,4 +1,4 @@
-﻿"""
+"""
 main.py v2
 整合新版 fetcher（etfinfo.tw）+ analyzer + sheets_writer
 Cloud Run Jobs 執行入口
@@ -63,7 +63,7 @@ else:
     _trade_day = _tw_now
 _today_str = _trade_day.strftime("%Y%m%d")
 TRADE_DATE = os.environ.get("TRADE_DATE", _today_str)
-RUN_MODE = os.environ.get("RUN_MODE", "core")  # core | inst | news | ai | etf_scan
+RUN_MODE = os.environ.get("RUN_MODE", "core")  # core | inst | news | ai | etf_scan | weekly_review
 
 
 def send_line_notify(message: str):
@@ -537,6 +537,32 @@ def main():
                 
         except Exception as e:
             log.error(f"季度ETF清單掃描失敗: {e}")
+            import traceback
+            log.debug(traceback.format_exc())
+            sys.exit(1)
+        log.info("===== 全部完成 =====")
+        return
+
+    # -- RUN_MODE=weekly_review：每週回顧（2026-12-12新增）--------------
+    # 獨立的Cloud Run Job，由Cloud Scheduler每週六06:00台北時間觸發一次，跟每天
+    # 16:45的daily job完全不同的流程（不抓持股、不做聰明錢聚合），只做「把這週五
+    # vs上週五的ETF持股原始快照拿來重新跑一次既有的diff/彙總管線，算出一週淨變化」，
+    # 詳見src/weekly_review.py跟claude/feature_20261212_weekly_review.md。完成或
+    # 失敗都直接return，不會往下跑到抓持股那段邏輯（那段假設RUN_MODE是
+    # core/inst/news/ai/etf_scan其中之一）。
+    if RUN_MODE == "weekly_review":
+        log.info("RUN_MODE=weekly_review，執行每週回顧（不執行每日持股抓取流程）...")
+        try:
+            client = get_client(CREDENTIALS_PATH)
+            ss = get_or_create_spreadsheet(client, SPREADSHEET_ID)
+            from weekly_review import run_weekly_review
+            produced = run_weekly_review(ss, TRADE_DATE)
+            if produced:
+                log.info("每週回顧產生完成")
+            else:
+                log.info("本次無法產生每週回顧（資料不足或無變動，詳見上方log）")
+        except Exception as e:
+            log.error(f"每週回顧執行失敗: {e}")
             import traceback
             log.debug(traceback.format_exc())
             sys.exit(1)
