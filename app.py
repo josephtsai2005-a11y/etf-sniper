@@ -718,11 +718,11 @@ elif page == "今日訊號":
         height=500,
         hide_index=True,
         column_config={
-            "總變動張數":    st.column_config.NumberColumn("總變動張數(張)", format="%.1f"),
+            "總變動張數":    st.column_config.NumberColumn("淨變動張數(張)", format="%.1f"),
             "ETF力道%":     st.column_config.NumberColumn("ETF力道%", format="%.2f%%"),
             "連續加碼天數":  st.column_config.NumberColumn("連續加碼天數", format="%d 天"),
             "平均權重變動%": st.column_config.NumberColumn("權重變動%", format="%.2f%%"),
-            "總資金動向":   st.column_config.NumberColumn("資金動向(千萬)", format="%.2f"),
+            "總資金動向":   st.column_config.NumberColumn("淨資金動向(千萬)", format="%.2f"),
             "收盤價":       st.column_config.NumberColumn("收盤價", format="%.1f"),
             "加碼ETF數":    st.column_config.NumberColumn("加碼ETF", format="%d"),
             "減碼ETF數":    st.column_config.NumberColumn("減碼ETF", format="%d"),
@@ -731,7 +731,7 @@ elif page == "今日訊號":
 
     # 資金動向長條圖
     if "總資金動向" in filtered.columns and "股票名稱" in filtered.columns:
-        st.subheader("資金動向排行")
+        st.subheader("淨資金動向排行")
         flow = filtered[filtered["總資金動向"].notna()].copy()
         flow["標籤"] = flow["股票代號"].astype(str) + " " + flow["股票名稱"].astype(str)
         flow["顏色"] = flow["總資金動向"].apply(lambda x: "#1D9E75" if x > 0 else "#E24B4A")
@@ -747,7 +747,7 @@ elif page == "今日訊號":
             orientation="h",
             color="總資金動向",
             color_continuous_scale=["#E24B4A", "#CCCCCC", "#1D9E75"],
-            labels={"總資金動向": "資金動向(千萬)", "標籤": ""},
+            labels={"總資金動向": "淨資金動向(千萬)", "標籤": ""},
         )
         fig.add_vline(x=0, line_dash="dot", line_color="gray")
         fig.update_layout(
@@ -765,7 +765,9 @@ elif page == "今日訊號":
         st.divider()
         st.subheader("🏭 依產業彙總（主動式ETF持股變動）")
         st.caption("資料來源：追蹤中主動式ETF實際持股加碼/減碼，依官方產業分類彙總——"
-                   "真實持股變動，但涵蓋範圍限於目前追蹤ETF有持有的股票")
+                   "真實持股變動，但涵蓋範圍限於目前追蹤ETF有持有的股票；"
+                   "「淨資金動向」「淨變動張數」已扣抵同股跨ETF、同產業跨股票的反向變動，"
+                   "是淨額，不是雙向成交總量")
 
         num_cols(sector_flow_df, ["加碼ETF數合計","減碼ETF數合計","淨訊號","總變動張數","總資金動向","涉及股票數"])
 
@@ -778,7 +780,7 @@ elif page == "今日訊號":
             orientation="h",
             color=sort_col,
             color_continuous_scale=["#E24B4A", "#CCCCCC", "#1D9E75"],
-            labels={sort_col: "資金動向(千萬)" if sort_col == "總資金動向" else "淨訊號", "產業類別": ""},
+            labels={sort_col: "淨資金動向(千萬)" if sort_col == "總資金動向" else "淨訊號", "產業類別": ""},
         )
         fig_sector.add_vline(x=0, line_dash="dot", line_color="gray")
         fig_sector.update_layout(
@@ -796,8 +798,8 @@ elif page == "今日訊號":
             sector_flow_df[avail_cols].reset_index(drop=True),
             use_container_width=True, hide_index=True,
             column_config={
-                "總資金動向": st.column_config.NumberColumn("資金動向(千萬)", format="%.2f"),
-                "總變動張數": st.column_config.NumberColumn("總變動張數(張)", format="%.1f"),
+                "總資金動向": st.column_config.NumberColumn("淨資金動向(千萬)", format="%.2f"),
+                "總變動張數": st.column_config.NumberColumn("淨變動張數(張)", format="%.1f"),
             }
         )
 

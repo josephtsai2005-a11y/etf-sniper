@@ -1,4 +1,4 @@
-﻿import os, json, logging, requests, pandas as pd
+import os, json, logging, requests, pandas as pd
 from datetime import datetime
 import pytz
 
@@ -271,7 +271,7 @@ def build_etf_sector_flow_section(sector_flow_df: pd.DataFrame, top_n: int = 5) 
 
     top_in  = df.sort_values(sort_col, ascending=False).head(top_n)
     top_out = df.sort_values(sort_col, ascending=True).head(top_n)
-    header = "| 產業類別 | 加碼ETF數 | 減碼ETF數 | 淨訊號 | 資金動向(千萬) | 涉及股票數 |\n|---|---|---|---|---|---|"
+    header = "| 產業類別 | 加碼ETF數 | 減碼ETF數 | 淨訊號 | 淨資金動向(千萬) | 涉及股票數 |\n|---|---|---|---|---|---|"
 
     def fmt_rows(sub_df):
         lines = []
@@ -295,7 +295,9 @@ def build_etf_sector_flow_section(sector_flow_df: pd.DataFrame, top_n: int = 5) 
         "",
         "💡 這份彙總直接來自你目前追蹤的主動式ETF每日持股加碼/減碼變動，依官方產業分類加總，"
         "反映的是這些基金經理人真實的交易行為，不是AI推論的輪動敘述。涵蓋範圍限於目前追蹤ETF"
-        "有持有的股票池，不是全市場資金流向。",
+        "有持有的股票池，不是全市場資金流向；表格裡的「淨資金動向」「淨訊號」都是已經扣抵"
+        "同股跨ETF、同產業跨股票反向變動之後的淨額，不是雙向成交總量，分析時請勿當成全市場"
+        "成交金額解讀。",
     ]
     return "\n".join(lines)
 
