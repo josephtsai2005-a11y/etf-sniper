@@ -30,6 +30,7 @@ from datetime import datetime, timedelta
 
 from diff_analyzer import compute_daily_diff, compute_fund_flow, aggregate_stock_diff
 from sector_flow_analyzer import load_industry_map, compute_etf_sector_flow
+from retry_utils import retry_sheets_write
 
 log = logging.getLogger(__name__)
 
@@ -385,10 +386,15 @@ def build_weekly_review_text(
     return "\n".join(lines)
 
 
-def write_weekly_review_to_sheets(ss, review_text: str, this_date: str, last_week_date: str, retries: int = 2) -> bool:
+def write_weekly_review_to_sheets(ss, review_text: str, this_date: str, last_week_date: str, retries: int = 3) -> bool:
     """寫入「每週回顧」Sheet，append_row、不覆寫——比照ai_analyzer.
     write_ai_report_to_sheets()的作法，讓每一次週回顧都留存下來，之後也能回頭
-    比較「上一次週回顧」怎麼說的。"""
+    比較「上一次週回顧」怎麼說的。
+
+    2026-12-18改用共用的retry_utils.retry_sheets_write()，不再自己手刻一套重試邏輯——
+    原本自己寫的重試只有10秒/20秒短等待，遇到Sheets API配額限制（429）會跟每日job
+    12/17修好之前一樣沒有用；改用共用版本後，遇到配額錯誤會自動改用65秒等待，其餘
+    暫時性錯誤維持短等待，邏輯跟每日job所有Sheets寫入一致，不用維護兩套重試邏輯。"""
     import time as _t
 
     def _do_write():
@@ -401,23 +407,14 @@ def write_weekly_review_to_sheets(ss, review_text: str, this_date: str, last_wee
         now = datetime.now().strftime("%Y-%m-%d %H:%M")
         ws.append_row([this_date, last_week_date, now, review_text])
 
-    last_error = None
-    for attempt in range(retries + 1):
-        try:
-            _t.sleep(2)
-            _do_write()
-            log.info(f"每週回顧寫入完成（{last_week_date} → {this_date}）")
-            return True
-        except Exception as e:
-            last_error = e
-            if attempt < retries:
-                wait = 10 * (attempt + 1)
-                log.warning(f"每週回顧寫入失敗，{wait}秒後重試: {e}")
-                _t.sleep(wait)
-                continue
-            log.error(f"每週回顧寫入失敗（已重試{retries}次，放棄）: {e}")
-            return False
-    return False
+    try:
+        _t.sleep(2)
+        retry_sheets_write(_do_write, retries=retries, label="每週回顧寫入")
+        log.info(f"每週回顧寫入完成（{last_week_date} → {this_date}）")
+        return True
+    except Exception as e:
+        log.error(f"每週回顧寫入失敗（已重試{retries}次，放棄）: {e}")
+        return False
 
 
 def run_weekly_review(ss, this_date: str) -> bool:
