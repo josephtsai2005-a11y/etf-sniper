@@ -408,8 +408,9 @@ if page == "多方驗證名單":
 
     st.divider()
 
-    # 🔔 每日訊號提醒（2026-09-14新增）：聰明錢集中度提升／融資券異常變化／籌碼矛盾出現解除
-    # 三種訊號都是重用既有欄位做純資料比對，不呼叫AI；跟每日AI報告用同一套邏輯（alert_signals.py），
+    # 🔔 每日訊號提醒（2026-09-14新增，2026-12-23新增第5種「新進場缺口」）：
+    # 聰明錢集中度提升／融資券異常變化／籌碼矛盾出現解除／技術面共振轉向／新進場缺口
+    # 五種訊號都是重用既有欄位做純資料比對，不呼叫AI；跟每日AI報告用同一套邏輯（alert_signals.py），
     # 差別只是這裡用app.py既有的load_sheet()（5分鐘快取），避免額外的Sheets請求造成頻率限制
     try:
         import alert_signals
@@ -428,15 +429,18 @@ if page == "多方驗證名單":
         margin_df_alert = alert_summary.get("margin_abnormal", pd.DataFrame())
         conflict_df_alert = alert_summary.get("chip_conflict_change", pd.DataFrame())
         resonance_df_alert = alert_summary.get("resonance_shift", pd.DataFrame())
-        total_alerts = len(up_df) + len(margin_df_alert) + len(conflict_df_alert) + len(resonance_df_alert)
+        gap_df_alert = alert_summary.get("keyword_coverage_gap", pd.DataFrame())
+        total_alerts = (len(up_df) + len(margin_df_alert) + len(conflict_df_alert)
+                        + len(resonance_df_alert) + len(gap_df_alert))
 
         with st.container(border=True):
             st.markdown(f"#### 🔔 今日訊號提醒（共 {total_alerts} 檔觸發）")
-            tab1, tab2, tab3, tab4 = st.tabs([
+            tab1, tab2, tab3, tab4, tab5 = st.tabs([
                 f"📈 聰明錢集中度提升（{len(up_df)}）",
                 f"💰 融資券異常變化（{len(margin_df_alert)}）",
                 f"⚖️ 籌碼矛盾出現/解除（{len(conflict_df_alert)}）",
                 f"🔄 技術面共振轉向（{len(resonance_df_alert)}）",
+                f"🆕🔍 新進場缺口（{len(gap_df_alert)}）",
             ])
             with tab1:
                 if up_df.empty:
@@ -471,16 +475,30 @@ if page == "多方驗證名單":
                     st.caption("今日無變化（提醒：至少需累積2天「回測記錄」資料才會有比對結果）")
                 else:
                     st.dataframe(resonance_df_alert.reset_index(drop=True), use_container_width=True, hide_index=True)
+            with tab5:
+                if gap_df_alert.empty:
+                    st.caption("今日無符合標的")
+                else:
+                    st.caption(
+                        "這幾檔今天才第一次被追蹤中ETF買進，但我們的新聞關鍵字系統目前完全"
+                        "沒有收錄——可能是還沒被發現的新題材（例如2026-12-23的「資安」案例），"
+                        "建議手動查證當下有沒有相關新聞，再決定要不要把關鍵字補進"
+                        "news_fetcher.py::STOCK_KEYWORD_MAP。"
+                    )
+                    cols = [c for c in ["排名","股票代號","股票名稱","主要狀態",
+                                         "新增ETF數","總變動張數"] if c in gap_df_alert.columns]
+                    st.dataframe(gap_df_alert[cols].reset_index(drop=True), use_container_width=True, hide_index=True)
 
-        # 🎯 值得截圖看券商分點（2026-09-16新增）：把上面四種訊號打包成「今天的截圖
-        # 待辦清單」，回答使用者「什麼時候該去找券商分點」——純粹整理既有訊號，不是
-        # 新的判斷邏輯，見alert_signals.py::build_screenshot_worthy_list()的決策說明
+        # 🎯 值得截圖看券商分點（2026-09-16新增，2026-12-23納入第5種「新進場缺口」）：
+        # 把上面五種訊號打包成「今天的截圖待辦清單」，回答使用者「什麼時候該去找券商
+        # 分點」——純粹整理既有訊號，不是新的判斷邏輯，見
+        # alert_signals.py::build_screenshot_worthy_list()的決策說明
         screenshot_df = alert_signals.build_screenshot_worthy_list(alert_summary)
         if not screenshot_df.empty:
             with st.container(border=True):
                 st.markdown(f"#### 🎯 值得截圖看券商分點（{len(screenshot_df)} 檔）")
                 st.caption(
-                    "以上四種訊號今天至少命中一種的股票——不是叫你一定要買，是提醒你"
+                    "以上五種訊號今天至少命中一種的股票——不是叫你一定要買，是提醒你"
                     "「這幾檔剛好有變化，如果方便的話去手動截圖看看券商分點，交叉驗證"
                     "會比較有時間點意義」，訊號數不代表分數，只代表命中幾種既有指標。"
                 )

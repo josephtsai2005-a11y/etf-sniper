@@ -1154,7 +1154,8 @@ def main():
                     f"[AI] 訊號提醒：集中度提升{len(alert_summary.get('concentration_up', []))}檔／"
                     f"融資異常{len(alert_summary.get('margin_abnormal', []))}檔／"
                     f"籌碼矛盾變化{len(alert_summary.get('chip_conflict_change', []))}檔／"
-                    f"技術面共振轉向{len(alert_summary.get('resonance_shift', []))}檔"
+                    f"技術面共振轉向{len(alert_summary.get('resonance_shift', []))}檔／"
+                    f"新進場缺口{len(alert_summary.get('keyword_coverage_gap', []))}檔"
                 )
 
                 # 2026-09-16新增：把四種訊號打包成「今天值得截圖看券商分點」的行動清單，

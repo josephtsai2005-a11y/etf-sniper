@@ -34,6 +34,14 @@ alert_signals.py（2026-09-14新增）
 「跟著贏家操作，要在什麼時間點去看券商分點截圖」——答案不是讓AI從截圖去猜時間，而是
 反過來讓這裡既有（含新增）的純資料訊號主動告訴使用者「今天這幾檔值得去截圖」。
 
+2026-12-23追加第5種訊號「新進場缺口」（detect_keyword_coverage_gap()）：背景是當天針對
+「資安」題材做的一次性缺口分析（見claude/analysis_20261223_cybersecurity_gap_analysis.md）
+發現，有股票被追蹤中ETF買進的時間比新聞具體點名它跟某個題材有關早了好幾天到兩週——代表
+持股資料有機會比新聞比對系統更早「發現」訊號。那次分析是手動一次性查歷史，這裡把同樣的
+判斷邏輯簡化成每天自動檢查的版本：只看「今天」新進場（主要狀態=="🆕 新增"）、但在
+news_fetcher.py::STOCK_KEYWORD_MAP裡完全沒有關鍵字覆蓋的股票，提醒使用者去查證是不是
+有還沒被系統收錄的新題材。
+
 設計原則：detect_*/build_daily_alert_summary()這幾個「偵測」函式全部是純DataFrame輸入
 輸出，不接觸Google Sheets——呼叫端（app.py／main.py）各自用自己既有的讀取方式（app.py是
 `load_sheet()`的5分鐘快取、main.py是AI job當下的即時讀取）把資料準備好再傳進來，
@@ -56,6 +64,45 @@ def detect_concentration_up(diff_df: pd.DataFrame) -> pd.DataFrame:
     if diff_df is None or diff_df.empty or "主要狀態" not in diff_df.columns:
         return pd.DataFrame()
     return diff_df[diff_df["主要狀態"].isin(["🆕 新增", "🔺 加碼"])].copy()
+
+
+def detect_keyword_coverage_gap(diff_df: pd.DataFrame) -> pd.DataFrame:
+    """
+    新進場缺口（2026-12-23新增，第5種訊號）：找出「今日訊號」裡今天才第一次被追蹤中ETF
+    持有（主要狀態=="🆕 新增"）、但在news_fetcher.py::STOCK_KEYWORD_MAP裡完全沒有關鍵字
+    覆蓋的股票。
+
+    背景：2026-12-23針對「資安」題材做的一次性缺口分析（見專案文件
+    claude/analysis_20261223_cybersecurity_gap_analysis.md）發現，精誠(6214)、零壹(3029)
+    這兩檔股票被追蹤中ETF買進的時間，比新聞報導具體點名它們跟資安題材有關，早了4到13天
+    ——代表持股資料本身有機會比新聞比對系統更早「發現」一個題材剛浮現的訊號。那次分析是
+    針對候選名單、往回查整段歷史的一次性診斷，沒辦法常態化運作；這裡把同樣的判斷邏輯簡化
+    成「每天都能檢查」的版本：不回頭查歷史，只看「今天」的新進場名單裡，有沒有股票是
+    STOCK_KEYWORD_MAP完全沒收錄的——如果有，代表這檔股票的新聞沒辦法被我們的新聞比對系統
+    追蹤到，但持股資料已經注意到它了，值得特別標示出來，提醒使用者去查證是不是有還沒被
+    系統收錄的新題材（像資安這次一樣），再決定要不要手動把關鍵字補進STOCK_KEYWORD_MAP。
+
+    跟detect_concentration_up()不同：那個只要「新增或加碼」就列入，這裡刻意只看「新增」
+    （真正今天第一次進場，不含既有持股加碼），而且額外加上「完全沒有關鍵字覆蓋」這個
+    條件，兩者是互補、不是取代關係——集中度提升看的是「資金動作增強」，這裡看的是「我們
+    新聞系統目前完全看不到的股票」，用途不同。
+
+    回傳欄位：跟輸入的diff_df相同（不重新計算，只過濾），呼叫端可直接取用「股票代號」
+    「股票名稱」「主要狀態」等既有欄位。
+    """
+    if (diff_df is None or diff_df.empty
+            or "主要狀態" not in diff_df.columns or "股票代號" not in diff_df.columns):
+        return pd.DataFrame()
+
+    from news_fetcher import STOCK_KEYWORD_MAP
+
+    new_entries = diff_df[diff_df["主要狀態"] == "🆕 新增"].copy()
+    if new_entries.empty:
+        return new_entries
+
+    codes = new_entries["股票代號"].astype(str).str.strip()
+    covered = set(STOCK_KEYWORD_MAP.keys())
+    return new_entries[~codes.isin(covered)].copy()
 
 
 def detect_margin_abnormal(multi_df: pd.DataFrame) -> pd.DataFrame:
@@ -219,15 +266,18 @@ def build_daily_alert_summary(multi_df: pd.DataFrame, diff_df: pd.DataFrame,
                                history_df: pd.DataFrame, backtest_df: pd.DataFrame = None,
                                today_date_str: str = None) -> dict:
     """
-    整合四種訊號，回傳供Streamlit頁面/AI報告共用的摘要dict：
+    整合五種訊號，回傳供Streamlit頁面/AI報告共用的摘要dict：
         {"concentration_up": df, "margin_abnormal": df, "chip_conflict_change": df,
-         "resonance_shift": df}
+         "resonance_shift": df, "keyword_coverage_gap": df}
     任一項無資料時對應值是空DataFrame，呼叫端可以直接用.empty判斷要不要顯示，
     不需要另外判斷None。
 
     2026-09-16新增第4種「resonance_shift」，`backtest_df`參數預設None（呼叫端沒有
     傳入「回測記錄」資料時，這一項直接回傳空DataFrame，不影響其他3種訊號正常運作，
     向下相容既有呼叫端）。
+
+    2026-12-23新增第5種「keyword_coverage_gap」（見detect_keyword_coverage_gap()），
+    只需要diff_df，不需要額外參數，不影響其他4種訊號。
     """
     return {
         "concentration_up": detect_concentration_up(diff_df),
@@ -236,6 +286,7 @@ def build_daily_alert_summary(multi_df: pd.DataFrame, diff_df: pd.DataFrame,
         "resonance_shift": detect_resonance_shift(
             multi_df, backtest_df if backtest_df is not None else pd.DataFrame(), today_date_str
         ),
+        "keyword_coverage_gap": detect_keyword_coverage_gap(diff_df),
     }
 
 
@@ -276,6 +327,14 @@ def format_alert_summary_for_ai(summary: dict) -> str:
             lines.append(f"- {r.get('股票代號','')} {r.get('股票名稱','')}：{r.get('變化','')}"
                           f"（昨{r.get('昨日技術面共振','')} → 今{r.get('今日技術面共振','')}）")
 
+    gap = summary.get("keyword_coverage_gap", pd.DataFrame())
+    if not gap.empty:
+        lines.append(f"\n【🆕🔍 新進場缺口】共{len(gap)}檔（今天才第一次被追蹤中ETF買進，"
+                      f"但我們的新聞關鍵字系統目前完全沒有收錄這些股票，可能是還沒被發現的"
+                      f"新題材，建議手動查證）：")
+        for _, r in gap.head(10).iterrows():
+            lines.append(f"- {r.get('股票代號','')} {r.get('股票名稱','')}")
+
     return "\n".join(lines) if lines else ""
 
 
@@ -295,6 +354,7 @@ _SCREENSHOT_SIGNAL_LABELS = {
     "margin_abnormal": "💰 融資券異常",
     "chip_conflict_change": "⚡ 籌碼矛盾變化",
     "resonance_shift": "🔄 技術面共振轉向",
+    "keyword_coverage_gap": "🆕🔍 新進場缺口",
 }
 
 
