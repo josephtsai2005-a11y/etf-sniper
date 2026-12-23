@@ -569,3 +569,98 @@ def compute_first_holding_dates(ss, max_lookback_days: int = 200) -> pd.DataFram
         result = result.sort_values("布局天數", ascending=False).reset_index(drop=True)
         log.info(f"題材ETF布局追蹤：找到 {len(result)} 組(股票,ETF)目前持有中的組合")
     return result
+
+def find_first_entry_dates(ss, candidate_codes: list, max_lookback_days: int = 400) -> pd.DataFrame:
+    """
+    題材缺口分析用（2026-12-23新增，一次性診斷工具，非常態排程）：對一組候選股票代號，
+    從「盤後原始數據庫」全歷史裡找出每檔股票「第一次」被任何一支追蹤中ETF持有（持股數>0）
+    的日期，不限於目前是否還持有——跟上面的compute_first_holding_dates()不同，那支只回傳
+    「目前仍持有中」的組合（已出清的會被排除），這裡要回答的是「這檔股票有沒有被買過、
+    最早哪一天」，即使之後已經出清也要算進來，才能完整回答「ETF什麼時候第一次進場」。
+
+    背景：使用者想知道「資安」這類目前完全沒有關鍵字覆蓋（STOCK_KEYWORD_MAP／SEED_THEMES
+    都沒有）的題材，有沒有被追蹤中的ETF實際買進過、第一次是哪一天——因為沒有關鍵字覆蓋，
+    新聞比對系統（新聞歷史庫／新聞×籌碼交叉）完全看不到這些股票，但ETF實際持股資料不受
+    這個限制，可以繞過關鍵字系統直接從原始持股快照回答。拿到日期之後，才能進一步比對
+    當時有沒有相關新聞報導，補上「ETF籌碼面比新聞更早/更晚發現」的缺口分析。
+
+    回傳欄位：
+      股票代號、股票名稱、首次出現日期、首次持有ETF代碼、目前是否仍持有、
+      歷史上曾持有ETF數（去重）、資料涵蓋起始日（提醒：若首次出現日期剛好等於這個值，
+      代表可能在資料庫開始累積之前就已經持有，真正起始日可能更早，誠實標示為下限而非
+      確切值）。candidate_codes裡查無任何持股紀錄的股票代號，也會回傳一列（首次出現
+      日期留空），明確標示「這檔股票在資料涵蓋範圍內從未被追蹤中的ETF持有過」。
+    """
+    history_df = load_history_from_sheets(ss, days=max_lookback_days)
+    if history_df.empty:
+        log.warning("缺口分析：無歷史資料可分析")
+        return pd.DataFrame()
+
+    code_col, name_col, etf_col, share_col = "股票代號", "股票名稱", "ETF代碼", "持股數"
+    date_col = next((c for c in history_df.columns if "日期" in c or "抓取" in c), None)
+    if not date_col:
+        log.warning("缺口分析：找不到日期欄")
+        return pd.DataFrame()
+
+    history_df = history_df.copy()
+    history_df[code_col] = history_df[code_col].astype(str).str.strip()
+    history_df[share_col] = pd.to_numeric(
+        history_df[share_col].astype(str).str.replace(",", ""), errors="coerce"
+    ).fillna(0)
+
+    all_dates_sorted = sorted(history_df[date_col].unique())
+    data_coverage_start = all_dates_sorted[0] if all_dates_sorted else None
+    latest_date = all_dates_sorted[-1] if all_dates_sorted else None
+
+    candidate_set = {str(c).strip() for c in candidate_codes}
+    df = history_df[history_df[code_col].isin(candidate_set)]
+
+    found_codes = set(df[code_col].unique()) if not df.empty else set()
+    records = []
+
+    for code in candidate_set:
+        if code not in found_codes:
+            records.append({
+                "股票代號": code,
+                "股票名稱": "",
+                "首次出現日期": None,
+                "首次持有ETF代碼": "",
+                "目前是否仍持有": False,
+                "歷史上曾持有ETF數": 0,
+                "資料涵蓋起始日": data_coverage_start,
+            })
+            continue
+
+        g = df[df[code_col] == code]
+        held = g[g[share_col] > 0]
+        if held.empty:
+            records.append({
+                "股票代號": code,
+                "股票名稱": g[name_col].iloc[0] if name_col in g.columns else "",
+                "首次出現日期": None,
+                "首次持有ETF代碼": "",
+                "目前是否仍持有": False,
+                "歷史上曾持有ETF數": 0,
+                "資料涵蓋起始日": data_coverage_start,
+            })
+            continue
+
+        held_sorted = held.sort_values(date_col)
+        first_row = held_sorted.iloc[0]
+        latest_held = held[held[date_col] == latest_date] if latest_date else pd.DataFrame()
+
+        records.append({
+            "股票代號": code,
+            "股票名稱": first_row.get(name_col, ""),
+            "首次出現日期": first_row[date_col],
+            "首次持有ETF代碼": first_row.get(etf_col, ""),
+            "目前是否仍持有": not latest_held.empty,
+            "歷史上曾持有ETF數": held[etf_col].nunique() if etf_col in held.columns else None,
+            "資料涵蓋起始日": data_coverage_start,
+        })
+
+    result = pd.DataFrame(records)
+    if not result.empty:
+        result = result.sort_values("首次出現日期", na_position="last").reset_index(drop=True)
+        log.info(f"缺口分析：{len(result)} 檔候選股票，{len(found_codes)} 檔曾被追蹤中ETF持有過")
+    return result

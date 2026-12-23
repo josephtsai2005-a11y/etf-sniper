@@ -575,6 +575,50 @@ def main():
     # 「直接自動加入追蹤」的關鍵，如果這裡還是只抓ETF_LIST，季度掃描把新代號寫進
     # 「ETF清單管理」分頁也不會有任何實際效果。任何原因讀不到清單都會安全退回ETF_LIST，
     # 不影響現有25檔ETF的每日抓取。
+    # -- RUN_MODE=gap_analysis：題材缺口分析（2026-12-23新增，一次性診斷工具，非常態排程）--
+    # 不是排程功能，是針對特定股票代號清單，直接從「盤後原始數據庫」全歷史回答「這幾檔
+    # 股票哪一天第一次被我們追蹤的ETF買進」，繞過關鍵字比對系統——像「資安」這種目前
+    # 完全沒有關鍵字覆蓋（STOCK_KEYWORD_MAP／SEED_THEMES都沒有）的題材，新聞比對系統
+    # 看不到任何東西，但ETF實際持股資料不受這個限制。透過GAP_CODES環境變數（逗號分隔
+    # 股票代號）指定要查的清單，沒有設定時預設查一組資安概念股清單（20檔，來源：2026年
+    # 下半年媒體整理的資安概念股名單）。結果只寫進log，不寫入Sheets（純查詢，不是
+    # 常態累積的資料）。完成或失敗都直接return，不會往下跑到抓持股那段邏輯。
+    if RUN_MODE == "gap_analysis":
+        log.info("RUN_MODE=gap_analysis，執行題材缺口分析（不執行每日持股抓取流程）...")
+        try:
+            client = get_client(CREDENTIALS_PATH)
+            ss = get_or_create_spreadsheet(client, SPREADSHEET_ID)
+            from diff_analyzer import find_first_entry_dates
+
+            default_codes = (
+                "2453,2468,2471,2480,3029,4953,5212,6112,6148,6183,"
+                "6214,6561,6590,6689,6690,6791,6811,6865,7765,7767"
+            )
+            codes_raw = os.environ.get("GAP_CODES", default_codes)
+            candidate_codes = [c.strip() for c in codes_raw.split(",") if c.strip()]
+
+            result_df = find_first_entry_dates(ss, candidate_codes, max_lookback_days=400)
+            if result_df.empty:
+                log.info("缺口分析：查無資料")
+            else:
+                log.info(f"缺口分析結果（共 {len(result_df)} 檔候選股票）：")
+                for _, row in result_df.iterrows():
+                    log.info(
+                        f"  {row['股票代號']} {row['股票名稱']} | "
+                        f"首次出現日期={row['首次出現日期']} | "
+                        f"首次持有ETF={row['首次持有ETF代碼']} | "
+                        f"目前是否仍持有={row['目前是否仍持有']} | "
+                        f"歷史上曾持有ETF數={row['歷史上曾持有ETF數']} | "
+                        f"資料涵蓋起始日={row['資料涵蓋起始日']}"
+                    )
+        except Exception as e:
+            log.error(f"題材缺口分析失敗: {e}")
+            import traceback
+            log.debug(traceback.format_exc())
+            sys.exit(1)
+        log.info("===== 全部完成 =====")
+        return
+
     from fetcher import get_tracked_etf_list
     _list_client = get_client(CREDENTIALS_PATH)
     _list_ss = get_or_create_spreadsheet(_list_client, SPREADSHEET_ID)
