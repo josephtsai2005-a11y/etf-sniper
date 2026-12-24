@@ -316,6 +316,11 @@ with st.sidebar:
         if st.button(p, key=f"btn_{p}", use_container_width=True):
             st.session_state.selected_page = p
     st.markdown("---")
+    st.markdown("#### 主動投資模擬器")
+    for p in ["AI模擬倉"]:
+        if st.button(p, key=f"btn_{p}", use_container_width=True):
+            st.session_state.selected_page = p
+    st.markdown("---")
     st.markdown("#### 手動分析工具")
     for p in ["手動籌碼分析", "投資筆記"]:
         if st.button(p, key=f"btn_{p}", use_container_width=True):
@@ -360,6 +365,7 @@ with st.sidebar:
         "ETF連續加碼追蹤": "ETF連續加碼追蹤",
         "每日AI總結":      "每日AI總結",
         "持倉監控":        SHEET_MULTI,
+        "AI模擬倉":        SHEET_MULTI,
         "ETF 覆蓋分析":    SHEET_SMART,
     }
     update_time = get_update_time(PAGE_UPDATE_SHEET.get(page, SHEET_SMART))
@@ -2577,6 +2583,131 @@ elif page == "持倉監控":
             c1.metric("平均報酬率", f"{avg_ret:.2f}%")
             c2.metric("勝率", f"{win_rate:.1f}%")
             c3.metric("累計損益", f"{total_pnl:+,.0f} 元")
+
+elif page == "AI模擬倉":
+    st.title("🤖 AI模擬倉 —— 主動出擊版投資模擬器")
+    st.caption(
+        "虛擬部位，不涉及真實下單：系統每天從「多方驗證名單」自動篩選候選並列出理由，"
+        "由你挑選1-2檔開始「虛擬投資」；之後系統每天自動評估出場條件（沿用「持倉監控」"
+        "同一套停損/停利/訊號轉弱/技術面提早轉弱四重條件），觸發就自動虛擬出場並透過"
+        "LINE通知你，出場後立刻補新候選。目的是讓你觀察系統選股/進出場的邏輯說不說得通，"
+        "跟「持倉監控」（你的真實持倉，手動進出場）完全獨立，互不影響。"
+    )
+
+    ss = get_spreadsheet()
+    import ai_virtual_trader as avt
+
+    cross_df_avt_page = load_sheet("多方驗證名單")
+
+    # ── 💰 損益總表 ──────────────────────────
+    st.subheader("💰 虛擬損益總表")
+    st.caption("只計算「已出場」的已實現虛擬交易，已扣除0.3%證券交易稅（固定1張/1000股虛擬股數，"
+               "方便損益金額有感，不代表要準備這麼多資金）")
+
+    closed_trades_avt = avt.get_closed_trades(ss)
+    if closed_trades_avt.empty:
+        st.info("目前還沒有任何已出場的虛擬交易紀錄")
+    else:
+        total_net_avt = closed_trades_avt["淨損益"].sum()
+        win_count_avt = int((closed_trades_avt["淨損益"] > 0).sum())
+        win_rate_avt = win_count_avt / len(closed_trades_avt) * 100
+
+        m1, m2, m3 = st.columns(3, gap="small")
+        m1.metric("累計淨損益（稅後，虛擬）", f"{total_net_avt:+,.0f} 元")
+        m2.metric("交易筆數", f"{len(closed_trades_avt)} 筆")
+        m3.metric("勝率", f"{win_rate_avt:.1f}%")
+        st.caption(f"💰 {win_count_avt} 賺／{len(closed_trades_avt) - win_count_avt} 賠")
+
+        monthly_avt = avt.get_monthly_net_income(ss)
+        if not monthly_avt.empty:
+            st.markdown("**📅 每月虛擬淨收入**")
+            mc1, mc2 = st.columns([2, 3])
+            with mc1:
+                st.dataframe(monthly_avt, use_container_width=True, hide_index=True)
+            with mc2:
+                chart_df_avt = monthly_avt.sort_values("年月").set_index("年月")[["淨損益"]]
+                st.bar_chart(chart_df_avt, use_container_width=True)
+
+        st.markdown("**📋 虛擬交易明細**")
+        detail_cols_avt = ["股票代號", "股票名稱", "進場日期", "進場價",
+                            "出場日期", "出場價", "實際報酬率%", "損益金額", "交易稅", "淨損益", "出場原因"]
+        st.dataframe(
+            closed_trades_avt.sort_values("出場日期", ascending=False)[
+                [c for c in detail_cols_avt if c in closed_trades_avt.columns]
+            ],
+            use_container_width=True, hide_index=True,
+        )
+
+    st.markdown("---")
+
+    # ── ① 目前虛擬持有部位 ──────────────────────────
+    st.subheader("① 目前虛擬持有部位")
+    preview_df = avt.evaluate_open_positions_preview(ss, cross_df_avt_page) if not cross_df_avt_page.empty else pd.DataFrame()
+    if preview_df.empty:
+        st.info("目前沒有虛擬持有中的部位。等下方出現候選後，挑一檔開始虛擬投資。")
+    else:
+        for _, row in preview_df.iterrows():
+            ret = row["目前報酬率%"]
+            ret_display = f"{ret:+.2f}%" if ret is not None and pd.notna(ret) else "N/A"
+            cur_price = row["目前收盤價"] if row["目前收盤價"] is not None and pd.notna(row["目前收盤價"]) else "N/A"
+            header = f"{row['股票代號']} {row['股票名稱']}｜進場{row['進場價']} → 目前{cur_price}（{ret_display}）"
+            with st.expander(header):
+                st.caption(f"進場日期：{row['進場日期']}")
+                st.caption(f"進場理由：{row['進場理由'] or '無'}")
+                st.caption(
+                    f"目前評分：{row.get('目前評分') or 'N/A'}｜法人訊號：{row.get('法人訊號') or 'N/A'}｜"
+                    f"KD：{row.get('KD訊號') or 'N/A'}｜MACD：{row.get('MACD訊號') or 'N/A'}"
+                )
+        st.caption("ℹ️ 以上是即時預覽目前報酬率，真正的出場判斷＋自動執行是每天系統排程跑的時候進行，"
+                   "觸發出場條件時會透過LINE通知你，不需要在這裡手動操作")
+
+    st.markdown("---")
+
+    # ── ② 候選名單 ──────────────────────────
+    st.subheader("② 候選名單 —— 挑一檔開始虛擬投資")
+
+    candidates_avt = avt._load_candidates(ss)
+    pending_avt = (
+        candidates_avt[candidates_avt["狀態"] == avt.CANDIDATE_PENDING]
+        if not candidates_avt.empty else pd.DataFrame()
+    )
+
+    if pending_avt.empty:
+        st.info("目前沒有待選的候選名單（可能虛擬部位已滿、或今天沒有符合條件的標的，"
+                "系統明天會再評估一次）")
+    else:
+        for _, row in pending_avt.iterrows():
+            c1, c2 = st.columns([4, 1])
+            with c1:
+                st.markdown(f"**{row['股票代號']} {row['股票名稱']}**　收盤價 {row['收盤價']}")
+                st.caption(f"進場理由：{row['進場理由']}")
+            with c2:
+                if st.button("✅ 選這檔進場", key=f"confirm_avt_{row['股票代號']}", use_container_width=True):
+                    msg = avt.confirm_entry(ss, row["股票代號"])
+                    st.success(msg)
+                    st.rerun()
+            st.markdown("---")
+
+        if st.button("🔄 換一批候選"):
+            avt.reject_all_candidates(ss)
+            st.info("已清空這批候選，下次系統執行（每天排程）會重新評估產生新的候選名單")
+            st.rerun()
+
+    st.markdown("---")
+    with st.expander("📜 已出場虛擬交易歷史"):
+        all_sim_positions = avt._load_sim_positions(ss)
+        closed_sim = (
+            all_sim_positions[all_sim_positions["狀態"] == avt.STATUS_CLOSED]
+            if not all_sim_positions.empty else pd.DataFrame()
+        )
+        if closed_sim.empty:
+            st.caption("尚無已出場紀錄")
+        else:
+            st.dataframe(
+                closed_sim[[c for c in ["股票代號", "股票名稱", "進場日期", "進場價",
+                                         "出場日期", "出場價", "出場原因"] if c in closed_sim.columns]],
+                use_container_width=True, hide_index=True,
+            )
 
 elif page == "投資筆記":
     from position_manager import _load_positions

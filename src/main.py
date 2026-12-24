@@ -1,4 +1,4 @@
-"""
+﻿"""
 main.py v2
 整合新版 fetcher（etfinfo.tw）+ analyzer + sheets_writer
 Cloud Run Jobs 執行入口
@@ -1222,6 +1222,48 @@ def main():
                 log.info(f"[AI] 股價回填（聰明錢名單）：{smart_backfilled} 檔已更新")
             except Exception as e:
                 log.warning(f"股價回填失敗（不影響主報告）: {e}")
+
+            # 🤖 AI模擬倉（2026-12-24新增）：使用者提出的「主動出擊版」持倉模擬器——
+            # 系統從多方驗證名單自動篩選候選，使用者在Streamlit頁面「AI模擬倉」挑選
+            # 進場（進場價=今日收盤價），之後系統每天自動評估出場條件（沿用
+            # position_manager.py同一套四重條件：停損/停利/訊號轉弱/技術面提早轉弱，
+            # 差別是虛擬倉「觸發就自動執行」而不是只建議——因為這是模擬、不是真錢），
+            # 出場後立刻補新候選，全程用LINE推播主動通知（既有的send_line_notify()，
+            # 過去只用在警告/AI報告摘要/聰明錢Top5，這是第一次用在虛擬部位本身的
+            # 進出場事件上）。獨立模組ai_virtual_trader.py、獨立Sheet（AI模擬倉／
+            # AI模擬倉候選），完全不碰position_manager.py或「我的持倉」這個真倉功能。
+            # 刻意放在股價回填「之後」執行，確保進出場判斷用的是當天最新收盤價/技術指標。
+            try:
+                import ai_virtual_trader as avt
+
+                def _read_3row_sheet_avt(sheet_name):
+                    """讀取「標題列+表頭列+資料列」三列慣例的分頁，回傳DataFrame"""
+                    ws = ss2.worksheet(sheet_name)
+                    vals = ws.get_all_values()
+                    if len(vals) < 2:
+                        return pd.DataFrame()
+                    return pd.DataFrame(vals[2:], columns=vals[1])
+
+                cross_df_avt = _read_3row_sheet_avt("多方驗證名單")
+                if cross_df_avt.empty:
+                    log.warning("[AI] AI模擬倉：讀不到多方驗證名單，跳過")
+                else:
+                    exited_avt = avt.evaluate_and_autoexit(ss2, cross_df_avt)
+                    new_candidates_avt = avt.generate_candidates(ss2, cross_df_avt)
+
+                    line_parts_avt = []
+                    if exited_avt:
+                        line_parts_avt.append(avt.format_exits_for_line(exited_avt))
+                    if not new_candidates_avt.empty:
+                        line_parts_avt.append(avt.format_candidates_for_line(new_candidates_avt))
+                    if line_parts_avt:
+                        send_line_notify("\n".join(line_parts_avt))
+
+                    log.info(
+                        f"[AI] AI模擬倉：虛擬出場{len(exited_avt)}檔／新候選{len(new_candidates_avt)}檔"
+                    )
+            except Exception as e:
+                log.warning(f"AI模擬倉處理失敗（不影響主報告）: {e}")
 
             # 大盤法人氛圍需要的補充資料：全市場融資融券彙總 + 0050基準價變化
             market_margin = {}
