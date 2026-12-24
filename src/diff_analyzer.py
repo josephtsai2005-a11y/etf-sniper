@@ -664,3 +664,157 @@ def find_first_entry_dates(ss, candidate_codes: list, max_lookback_days: int = 4
         result = result.sort_values("首次出現日期", na_position="last").reset_index(drop=True)
         log.info(f"缺口分析：{len(result)} 檔候選股票，{len(found_codes)} 檔曾被追蹤中ETF持有過")
     return result
+
+
+# 「近N天新增ETF數」用的時間窗（2026-12-24新增）：沿用這個專案裡其他地方已經有的
+# 「60個交易日『同一波』」門檻慣例（見claude/feature_20261029_first_listing_date.md），
+# 只是這裡用日曆天數不是交易日（原因見下面函式docstring），數字刻意跟既有慣例一致，
+# 不是另外發明一個新數字。
+RECENT_ENTRY_WINDOW_DAYS = 60
+
+
+def compute_multi_etf_entry_summary(holding_df: pd.DataFrame, today_date_str: str = None) -> pd.DataFrame:
+    """
+    個股ETF進場彙總（2026-12-24新增，12-24再修正）：把compute_first_holding_dates()算出的
+    「每一組(股票代號, ETF代碼) 目前仍持有中」明細，依股票代號聚合成「這檔股票目前被幾支
+    ETF持有、各自什麼時候第一次進場、進場時間點是不是集中在一起」的彙總表。
+
+    背景：alert_signals.py::detect_keyword_coverage_gap()（新進場缺口訊號）上線後，
+    使用者發現同一檔股票（例如智易3596）會在不同天重複觸發這個訊號——原因是那個訊號
+    只看「今天 vs 昨天」，同一檔股票被不同ETF先後第一次買進時，每次都會各自觸發一次
+    「新增」。使用者接著指出，這其實不是bug要壓掉，而是正好是他想追蹤的訊號本身：
+    「我希望透過這個機制，可以發現多位基金經理人買進的時候，這樣方便我追蹤」「如果
+    時間點都很近，可能可以買進？」——也就是說，多支ETF在短期內先後進場同一檔股票，
+    可能代表法人對這檔股票有共同的看法，這個「收斂」本身就是值得呈現的資訊。
+
+    2026-12-24第一版曾經加「最早進場日期／最新進場日期／進場相距天數」（全歷史最早vs
+    最新進場相距幾天），使用者指出這個算法對「聰明錢集中度提升」分頁不準：那個分頁本來
+    就會包含「已經持有很久、今天只是加碼」的股票，如果某檔股票已經被5支ETF持有超過
+    一年、最近才第6支加入，算全歷史最早→最新的「相距天數」會被舊資料拉大，看不出「最近
+    這一波」是不是真的集中。改成「近RECENT_ENTRY_WINDOW_DAYS天內新增幾支ETF」——只數
+    「首次布局日期」落在最近這個時間窗內的ETF，不被舊部位污染，才是真正回答「最近是不是
+    有多位基金經理人一起跟進」。
+
+    同時確認了另一個疑慮：compute_first_holding_dates()預設只回溯200天，如果某ETF早於
+    回溯範圍就已經持有，它的「首次布局日期」會卡在回溯邊界、變成不可靠的「資料不足」
+    下限值，不是真正的首次進場日。使用者指出「新進場缺口」分頁討論的本來就是剛出現的
+    新股票，不應該存在這種200天以前的舊資料——這個推論對「觸發訊號的那一支ETF」是對的
+    （定義上它是今天才從0變成>0，不可能卡到200天前的邊界），但「個股ETF進場彙總」是
+    依股票代號聚合「所有」持有這檔股票的ETF，不只是觸發訊號的那一支——如果同一檔股票
+    「另外」還有一支ETF早就持有超過200天（跟這次的新進場缺口無關的舊部位），那一支的
+    日期就有可能卡到回溯邊界、並不可靠。為了不讓這種情況誤導判斷，這裡把
+    compute_first_holding_dates()本來就有算的「資料不足」欄位帶進「進場序列」，在對應
+    ETF後面加註「⚠️超過200天」，提醒使用者那一支的日期是200天回溯範圍的下限值、實際
+    可能更早，不要把它算進「集中度」的判斷依據。
+
+    today_date_str：用來界定「近N天」的基準日（YYYYMMDD），呼叫端應傳入當次執行的
+    交易日（main.py的TRADE_DATE）。不傳時退回用資料裡最新一筆「首次布局日期」當基準，
+    僅供離線測試使用，正式排程應該明確傳入。
+
+    這裡仍然刻意不做「超過N支ETF就判定為訊號」的硬門檻篩選或評分——維持
+    alert_signals.py既有的誠實原則（見build_screenshot_worthy_list()的決策說明：
+    不無中生有一個「綜合分數」），只把既有資料攤開成好讀的彙總欄位，讓使用者自己判斷。
+
+    回傳欄位：股票代號、股票名稱、持有ETF數、進場序列（依首次布局日期由早到晚排序，
+    格式「ETF代碼(日期)」，資料不足的ETF額外加註「⚠️超過200天」）、
+    近{RECENT_ENTRY_WINDOW_DAYS}天新增ETF數（只數「首次布局日期」落在today_date_str
+    往回RECENT_ENTRY_WINDOW_DAYS天內的ETF，不含資料不足的——下限值不準，不該被算進
+    「最近集中」的判斷）。
+
+    這個函式本身是純DataFrame輸入輸出，不接觸Google Sheets（呼叫端負責準備holding_df、
+    決定要不要寫入Sheets），跟alert_signals.py的detect_*系列同一套設計原則。
+    """
+    if holding_df is None or holding_df.empty:
+        return pd.DataFrame()
+
+    needed_cols = {"股票代號", "股票名稱", "ETF代碼", "首次布局日期"}
+    if not needed_cols.issubset(holding_df.columns):
+        return pd.DataFrame()
+
+    df = holding_df.copy()
+    df["股票代號"] = df["股票代號"].astype(str).str.strip()
+    df["ETF代碼"] = df["ETF代碼"].astype(str).str.strip()
+    has_insufficient_col = "資料不足" in df.columns
+
+    def _parse(d):
+        d = str(d).strip()
+        try:
+            return datetime.strptime(d, "%Y%m%d")
+        except ValueError:
+            return None
+
+    df["_進場日期"] = df["首次布局日期"].apply(_parse)
+
+    today_dt = _parse(today_date_str) if today_date_str else None
+    if today_dt is None:
+        parsed_dates = df["_進場日期"].dropna()
+        today_dt = parsed_dates.max() if not parsed_dates.empty else None
+    window_start = (today_dt - pd.Timedelta(days=RECENT_ENTRY_WINDOW_DAYS)) if today_dt is not None else None
+
+    records = []
+    for code, g in df.groupby("股票代號"):
+        g = g.dropna(subset=["_進場日期"]).sort_values("_進場日期")
+        if g.empty:
+            continue  # 日期格式無法解析，跳過這檔股票，不影響其他股票正常彙總
+
+        def _fmt_entry(r):
+            label = f"{r['ETF代碼']}({r['首次布局日期']})"
+            if has_insufficient_col and bool(r.get("資料不足")):
+                # 2026-12-24使用者指出「⚠️資料不足」這個標籤看不出具體原因，改成直接講
+                # 清楚「超過200天」——跟compute_first_holding_dates()預設的
+                # max_lookback_days=200一致，白話文告訴使用者「這支ETF的進場日期是
+                # 200天回溯範圍的下限值，實際持有可能更早」，不用再去查「資料不足」
+                # 這個內部欄位名稱代表什麼意思。
+                label += "⚠️超過200天"
+            return label
+
+        seq = "、".join(_fmt_entry(r) for _, r in g.iterrows())
+
+        if window_start is not None:
+            if has_insufficient_col:
+                recent_mask = (g["_進場日期"] >= window_start) & (~g["資料不足"].fillna(False).astype(bool))
+            else:
+                recent_mask = g["_進場日期"] >= window_start
+            recent_count = int(recent_mask.sum())
+        else:
+            recent_count = None  # 沒有可用的基準日，無法判斷近期窗口，誠實回傳None而非亂猜
+
+        records.append({
+            "股票代號": code,
+            "股票名稱": g["股票名稱"].iloc[0] if "股票名稱" in g.columns else "",
+            "持有ETF數": len(g),
+            "進場序列": seq,
+            f"近{RECENT_ENTRY_WINDOW_DAYS}天新增ETF數": recent_count,
+        })
+
+    result = pd.DataFrame(records)
+    if not result.empty:
+        result = result.sort_values(
+            ["持有ETF數"], ascending=[False]
+        ).reset_index(drop=True)
+        log.info(f"個股ETF進場彙總：{len(result)} 檔股票（目前至少1支追蹤中ETF持有）")
+    return result
+
+
+def write_stock_etf_entry_summary_to_sheets(ss, df: pd.DataFrame, trade_date: str):
+    """寫入「個股ETF進場彙總」到Sheets（含重試保護，清空+標題+寫入模式，比照
+    topic_analyzer.py::write_topic_etf_detail_to_sheets()同樣的寫法）。"""
+    from retry_utils import retry_sheets_write
+
+    SHEET = "個股ETF進場彙總"
+    existing = [ws.title for ws in ss.worksheets()]
+    if SHEET not in existing:
+        ss.add_worksheet(title=SHEET, rows=2000, cols=10)
+    ws = ss.worksheet(SHEET)
+
+    all_rows = [[f"個股ETF進場彙總 {trade_date}"]]
+    if not df.empty:
+        all_rows.append(df.columns.tolist())
+        all_rows.extend(df.fillna("").values.tolist())
+
+    def _do_write():
+        ws.clear()
+        ws.append_rows(all_rows, value_input_option="USER_ENTERED")
+
+    retry_sheets_write(_do_write, retries=2, label="個股ETF進場彙總寫入")
+    log.info(f"個股ETF進場彙總寫入完成：{len(df)} 筆")

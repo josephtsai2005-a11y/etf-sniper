@@ -421,6 +421,11 @@ if page == "多方驗證名單":
         # 2026-09-16新增：「技術面共振轉向」要用的「回測記錄」，沿用app.py既有的
         # load_sheet()（5分鐘快取），跟其他訊號同一套避免額外Sheets請求的做法
         backtest_df_alert = load_sheet("回測記錄")
+        # 2026-12-24新增：「個股ETF進場彙總」（main.py每天寫入，見
+        # diff_analyzer.py::compute_multi_etf_entry_summary()的決策說明）——用來在下面
+        # 「聰明錢集中度提升」「新進場缺口」兩個分頁裡，額外標示「這檔股票目前被幾支ETF
+        # 持有、各自何時第一次進場」，讓使用者判斷是不是短期內有多位基金經理人先後跟進。
+        entry_summary_df = load_sheet("個股ETF進場彙總")
         alert_summary = alert_signals.build_daily_alert_summary(
             multi_df, diff_df_alert, history_df_alert,
             backtest_df=backtest_df_alert, today_date_str=get_trade_date(),
@@ -446,17 +451,34 @@ if page == "多方驗證名單":
                 if up_df.empty:
                     st.caption("今日無符合標的")
                 else:
-                    # 2026-10-20新增：合併「多方驗證名單」裡的距離低點漲幅%，
+                    # 2026-10-20新增：合併「多方驗證名單」裡的距離低點漲幅%、持有ETF數，
                     # 判斷這筆新增/加碼訊號是早期還是晚期發現（up_df本身來自「今日訊號」，
-                    # 沒有這兩個欄位，要從同一頁面已經load好的multi_df merge過來）
+                    # 沒有這些欄位，要從同一頁面已經load好的multi_df merge過來）。
+                    # 2026-12-24使用者指出「持有ETF數」這裡本來就已經有（fetcher.py算的
+                    # 當日ETF持有數，經cross_df流進multi_df），不需要另外從
+                    # 「個股ETF進場彙總」重算一次同名欄位，避免兩套獨立計算邏輯算出的
+                    # 「持有ETF數」萬一對不上造成混淆，統一只從multi_df這個既有來源取。
                     up_df_display = up_df
                     if "距離60日低點漲幅%" in multi_df.columns:
+                        merge_cols = ["股票代號", "距離60日低點漲幅%", "低點回溯提示"]
+                        if "持有ETF數" in multi_df.columns:
+                            merge_cols.insert(1, "持有ETF數")
                         up_df_display = up_df.merge(
-                            multi_df[["股票代號", "距離60日低點漲幅%", "低點回溯提示"]],
+                            multi_df[merge_cols], on="股票代號", how="left",
+                        )
+                    # 2026-12-24新增，12-24再修正：合併「個股ETF進場彙總」，標示進場序列、
+                    # 近60天內新增幾支ETF——這個分頁本來就會混雜「已經持有很久、今天只是
+                    # 加碼」的股票，改用「近60天新增ETF數」而不是全歷史最早/最新進場相距
+                    # 天數，避免舊部位把「最近是不是集中進場」這個判斷污染掉（見
+                    # diff_analyzer.py::compute_multi_etf_entry_summary()的決策說明）
+                    if not entry_summary_df.empty and "股票代號" in entry_summary_df.columns:
+                        up_df_display = up_df_display.merge(
+                            entry_summary_df[["股票代號", "進場序列", "近60天新增ETF數"]],
                             on="股票代號", how="left",
                         )
                     cols = [c for c in ["排名","股票代號","股票名稱","主要狀態",
                                          "新增ETF數","加碼ETF數","總變動張數",
+                                         "持有ETF數","進場序列","近60天新增ETF數",
                                          "距離60日低點漲幅%","低點回溯提示"] if c in up_df_display.columns]
                     st.dataframe(up_df_display[cols].reset_index(drop=True), use_container_width=True, hide_index=True)
             with tab2:
@@ -483,11 +505,31 @@ if page == "多方驗證名單":
                         "這幾檔今天才第一次被追蹤中ETF買進，但我們的新聞關鍵字系統目前完全"
                         "沒有收錄——可能是還沒被發現的新題材（例如2026-12-23的「資安」案例），"
                         "建議手動查證當下有沒有相關新聞，再決定要不要把關鍵字補進"
-                        "news_fetcher.py::STOCK_KEYWORD_MAP。"
+                        "news_fetcher.py::STOCK_KEYWORD_MAP。「持有ETF數」「進場序列」如果"
+                        "顯示不只1支、且「近60天新增ETF數」也不只1，代表短期內有多位基金"
+                        "經理人先後買進同一檔股票，值得特別注意（這也是同一檔股票可能連續"
+                        "好幾天出現在這份名單的原因——每多一支ETF跟進就會再觸發一次，不是"
+                        "重複/bug）。進場序列裡標示「⚠️超過200天」的ETF，代表它的進場日期是"
+                        "回溯範圍（200天）的下限值、實際可能更早持有，不要把這支算進「近期"
+                        "集中」的判斷。"
                     )
+                    # 2026-12-24新增，12-24再修正：「持有ETF數」從multi_df合併（跟tab1
+                    # 同樣的決策說明——這是既有欄位，不重算），「進場序列」「近60天新增
+                    # ETF數」從「個股ETF進場彙總」合併
+                    gap_df_display = gap_df_alert
+                    if "持有ETF數" in multi_df.columns:
+                        gap_df_display = gap_df_display.merge(
+                            multi_df[["股票代號", "持有ETF數"]], on="股票代號", how="left",
+                        )
+                    if not entry_summary_df.empty and "股票代號" in entry_summary_df.columns:
+                        gap_df_display = gap_df_display.merge(
+                            entry_summary_df[["股票代號", "進場序列", "近60天新增ETF數"]],
+                            on="股票代號", how="left",
+                        )
                     cols = [c for c in ["排名","股票代號","股票名稱","主要狀態",
-                                         "新增ETF數","總變動張數"] if c in gap_df_alert.columns]
-                    st.dataframe(gap_df_alert[cols].reset_index(drop=True), use_container_width=True, hide_index=True)
+                                         "新增ETF數","總變動張數",
+                                         "持有ETF數","進場序列","近60天新增ETF數"] if c in gap_df_display.columns]
+                    st.dataframe(gap_df_display[cols].reset_index(drop=True), use_container_width=True, hide_index=True)
 
         # 🎯 值得截圖看券商分點（2026-09-16新增，2026-12-23納入第5種「新進場缺口」）：
         # 把上面五種訊號打包成「今天的截圖待辦清單」，回答使用者「什麼時候該去找券商

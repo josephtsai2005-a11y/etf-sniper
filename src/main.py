@@ -873,11 +873,36 @@ def main():
 
                           # 題材ETF布局明細（哪一檔ETF布局了哪個題材裡的哪一檔股票、布局多久）
                           # ──獨立包一層try/except，失敗不影響已經成功寫入的題材總覽
+                          #
+                          # 2026-12-24新增：同一次執行順便算「個股ETF進場彙總」（全股票版，
+                          # 不限於有題材覆蓋的股票）——使用者在「新進場缺口」訊號上發現同一檔
+                          # 股票會因為不同ETF先後第一次買進而重複觸發，進一步指出這其實是他
+                          # 想追蹤的訊號本身（多位基金經理人短期內先後進場同一檔股票），見
+                          # diff_analyzer.py::compute_multi_etf_entry_summary()的決策說明。
+                          # 這裡先算一次compute_first_holding_dates()、把結果同時傳給
+                          # build_topic_etf_detail()（題材版）跟compute_multi_etf_entry_summary()
+                          # （全股票版），避免同一次執行對「盤後原始數據庫」200天歷史重複掃描
+                          # 兩次。
                           try:
                               from topic_analyzer import build_topic_etf_detail, write_topic_etf_detail_to_sheets
-                              detail_df = build_topic_etf_detail(ss2, topic_df, smart_df)
+                              from diff_analyzer import (
+                                  compute_first_holding_dates,
+                                  compute_multi_etf_entry_summary,
+                                  write_stock_etf_entry_summary_to_sheets,
+                              )
+
+                              holding_df = compute_first_holding_dates(ss2)
+
+                              detail_df = build_topic_etf_detail(ss2, topic_df, smart_df, holding_df=holding_df)
                               write_topic_etf_detail_to_sheets(ss2, detail_df, TRADE_DATE)
                               log.info(f"題材ETF布局明細完成：{len(detail_df)} 筆")
+
+                              try:
+                                  entry_summary_df = compute_multi_etf_entry_summary(holding_df, today_date_str=TRADE_DATE)
+                                  write_stock_etf_entry_summary_to_sheets(ss2, entry_summary_df, TRADE_DATE)
+                                  log.info(f"個股ETF進場彙總完成：{len(entry_summary_df)} 筆")
+                              except Exception as e:
+                                  log.warning(f"個股ETF進場彙總失敗（不影響題材ETF布局明細）: {e}")
                           except Exception as e:
                               log.warning(f"題材ETF布局明細失敗（不影響題材總覽）: {e}")
                   except Exception as e:

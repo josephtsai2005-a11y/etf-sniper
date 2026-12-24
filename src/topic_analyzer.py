@@ -137,7 +137,8 @@ def ai_analyze_topic_overview(overview_df: pd.DataFrame, trade_date: str) -> str
 
     return call_claude(prompt, max_tokens=800)
 
-def build_topic_etf_detail(ss, topic_df: pd.DataFrame, smart_df: pd.DataFrame) -> pd.DataFrame:
+def build_topic_etf_detail(ss, topic_df: pd.DataFrame, smart_df: pd.DataFrame,
+                            holding_df: pd.DataFrame = None) -> pd.DataFrame:
     """
     題材ETF布局明細：展開topic_df裡每個題材底下所有(股票,ETF)組合的布局天數/首次布局日期，
     回答「哪一檔ETF、布局了哪個題材裡的哪一檔股票、布局了多久/從哪天開始」——
@@ -154,13 +155,19 @@ def build_topic_etf_detail(ss, topic_df: pd.DataFrame, smart_df: pd.DataFrame) -
     的股票，明細表不該比總覽表的股票清單還少，所以這裡重新跑一次完整比對。
 
     回傳欄位：題材、ETF代碼、ETF名稱、股票代號、股票名稱、布局天數、首次布局日期、備註
-    """
-    from diff_analyzer import compute_first_holding_dates
 
+    2026-12-24新增`holding_df`參數：main.py同一次執行裡另外需要全股票版（不限於有題材
+    的股票）的compute_first_holding_dates()結果去寫「個股ETF進場彙總」，若在呼叫端已經
+    算過一次，可以直接傳進來共用，避免同一次執行重複掃描「盤後原始數據庫」200天歷史
+    （這個掃描本身不便宜，見load_history_from_sheets()）。預設None時維持原本行為，
+    自己呼叫compute_first_holding_dates(ss)，向下相容既有呼叫端。
+    """
     if topic_df.empty:
         return pd.DataFrame()
 
-    holding_df = compute_first_holding_dates(ss)
+    if holding_df is None:
+        from diff_analyzer import compute_first_holding_dates
+        holding_df = compute_first_holding_dates(ss)
     if holding_df.empty:
         return pd.DataFrame()
 
