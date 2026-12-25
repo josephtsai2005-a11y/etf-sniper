@@ -502,6 +502,21 @@ if page == "多方驗證名單":
                             "進場序列": st.column_config.ListColumn("進場序列", width="large"),
                         },
                     )
+                    # 2026-12-25新增：ListColumn解決了「文字黏成一串看不出分界」的問題，
+                    # 但Streamlit的表格元件本身不支援儲存格內自動換行/依內容調整列高
+                    # （這是glide-data-grid的已知限制，不是這裡的設定沒調好），ETF數量
+                    # 一多（例如持有很久的股票）還是會被表格寬度截斷、要靠下方水平卷軸
+                    # 才看得到。這裡額外補一個明細區塊，只列出「可能被截斷」（進場序列
+                    # 超過3支ETF）的股票，用純文字條列完整列出，不受表格列高限制。
+                    overflow_rows_up = up_df_display[
+                        up_df_display["進場序列"].apply(lambda x: isinstance(x, list) and len(x) > 3)
+                    ] if "進場序列" in up_df_display.columns else pd.DataFrame()
+                    if not overflow_rows_up.empty:
+                        with st.expander(f"📋 進場時間點完整明細（ETF數較多、表格裡可能被截斷的{len(overflow_rows_up)}檔）"):
+                            for _, r in overflow_rows_up.iterrows():
+                                st.markdown(f"**{r['股票代號']} {r['股票名稱']}**（共{len(r['進場序列'])}支ETF）")
+                                for entry in r["進場序列"]:
+                                    st.markdown(f"- {entry}")
             with tab2:
                 if margin_df_alert.empty:
                     st.caption("今日無符合標的")
@@ -562,6 +577,17 @@ if page == "多方驗證名單":
                             "進場序列": st.column_config.ListColumn("進場序列", width="large"),
                         },
                     )
+                    # 2026-12-25新增：同tab1的決策說明——表格本身無法自動換行/依內容
+                    # 調整列高，ETF數多的股票還是會被截斷，另外補一個純文字明細區塊
+                    overflow_rows_gap = gap_df_display[
+                        gap_df_display["進場序列"].apply(lambda x: isinstance(x, list) and len(x) > 3)
+                    ] if "進場序列" in gap_df_display.columns else pd.DataFrame()
+                    if not overflow_rows_gap.empty:
+                        with st.expander(f"📋 進場時間點完整明細（ETF數較多、表格裡可能被截斷的{len(overflow_rows_gap)}檔）"):
+                            for _, r in overflow_rows_gap.iterrows():
+                                st.markdown(f"**{r['股票代號']} {r['股票名稱']}**（共{len(r['進場序列'])}支ETF）")
+                                for entry in r["進場序列"]:
+                                    st.markdown(f"- {entry}")
 
         # 🎯 值得截圖看券商分點（2026-09-16新增，2026-12-23納入第5種「新進場缺口」）：
         # 把上面五種訊號打包成「今天的截圖待辦清單」，回答使用者「什麼時候該去找券商
