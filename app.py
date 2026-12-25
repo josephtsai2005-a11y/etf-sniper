@@ -482,11 +482,26 @@ if page == "多方驗證名單":
                             entry_summary_df[["股票代號", "進場序列", "近60天新增ETF數"]],
                             on="股票代號", how="left",
                         )
+                    # 2026-12-25新增：「進場序列」原本是用「、」接起來的一整串文字，
+                    # ETF數量一多（例如本來就持有很久的股票）整串會太長，st.dataframe
+                    # 預設把文字截斷成一行、看不到完整的進場時間點。改成真正的Python
+                    # list，搭配下面st.column_config.ListColumn()顯示——Streamlit會把
+                    # list欄位畫成一個一個獨立的標籤（chip），欄位夠寬時會自動換行，
+                    # 不用再去猜被截斷的那串文字後面是什麼。
+                    if "進場序列" in up_df_display.columns:
+                        up_df_display["進場序列"] = up_df_display["進場序列"].fillna("").apply(
+                            lambda s: s.split("、") if s else []
+                        )
                     cols = [c for c in ["排名","股票代號","股票名稱","主要狀態",
                                          "新增ETF數","加碼ETF數","總變動張數",
                                          "持有ETF數","進場序列","近60天新增ETF數",
                                          "距離60日低點漲幅%","低點回溯提示"] if c in up_df_display.columns]
-                    st.dataframe(up_df_display[cols].reset_index(drop=True), use_container_width=True, hide_index=True)
+                    st.dataframe(
+                        up_df_display[cols].reset_index(drop=True), use_container_width=True, hide_index=True,
+                        column_config={
+                            "進場序列": st.column_config.ListColumn("進場序列", width="large"),
+                        },
+                    )
             with tab2:
                 if margin_df_alert.empty:
                     st.caption("今日無符合標的")
@@ -532,10 +547,21 @@ if page == "多方驗證名單":
                             entry_summary_df[["股票代號", "進場序列", "近60天新增ETF數"]],
                             on="股票代號", how="left",
                         )
+                    # 2026-12-25新增：同tab1的決策說明——「進場序列」改成list欄位，
+                    # 搭配ListColumn顯示，避免ETF數量多時整串文字被截斷看不到
+                    if "進場序列" in gap_df_display.columns:
+                        gap_df_display["進場序列"] = gap_df_display["進場序列"].fillna("").apply(
+                            lambda s: s.split("、") if s else []
+                        )
                     cols = [c for c in ["排名","股票代號","股票名稱","主要狀態",
                                          "新增ETF數","總變動張數",
                                          "持有ETF數","進場序列","近60天新增ETF數"] if c in gap_df_display.columns]
-                    st.dataframe(gap_df_display[cols].reset_index(drop=True), use_container_width=True, hide_index=True)
+                    st.dataframe(
+                        gap_df_display[cols].reset_index(drop=True), use_container_width=True, hide_index=True,
+                        column_config={
+                            "進場序列": st.column_config.ListColumn("進場序列", width="large"),
+                        },
+                    )
 
         # 🎯 值得截圖看券商分點（2026-09-16新增，2026-12-23納入第5種「新進場缺口」）：
         # 把上面五種訊號打包成「今天的截圖待辦清單」，回答使用者「什麼時候該去找券商
